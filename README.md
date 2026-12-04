@@ -1,0 +1,131 @@
+# Asyris agent computer (PoC)
+
+A real Linux computer for Asyris ghosts. Each ghost gets its own desktop
+(own X display, own Linux user + home, Chromium, terminal, Mousepad,
+LibreOffice, a PDF and image viewer) on **one shared machine**. The session matches the Asyris box desktop: xfwm4 + picom + a dark
+bottom panel and the same wallpaper, at **1920×1200** by default (overridable
+with `AGENTPC_WIDTH` / `AGENTPC_HEIGHT` or per-desktop `width`/`height`).
+The agent sees and drives the desktop through an HTTP API; the user
+watches it live and can take over control.
+
+```
+ Asyris (Tauri/Rust)  ──HTTP+token──►  asyris-agentpc (Rust/axum, :8797)
+   ghost card iframe ──ws+ticket──►      ├─ /agents/{id}/screenshot|action|exec|open|control
+                                         ├─ /agents/{id}/vnc  (ws ⇄ x11vnc, proxy does VNC auth)
+                                         └─ per ghost:  Xvfb :N ─ XFCE session ─ x11vnc(view) + x11vnc(ctl)
+                                                        uid agent-<id>, /home/agent-<id>, X cookie
+```
+
+
+## Screenshots
+
+The agent desktop is built to look like the Asyris box (xfwm4, picom, dark panel, same wallpaper). Apps such as LibreOffice and Mousepad are preinstalled.
+
+![Box desktop vs agent desktop after the restyle](proof/compare-box-vs-mira-after-preview.png)
+
+![LibreOffice Writer and Mousepad on an agent desktop](proof/mira-office-and-editor.png)
+
+## Run
+
+**Container** (Docker / Podman / WSL2):
+```bash
+cp .env.example .env   # set AGENTPC_TOKEN
+docker compose up -d --build
+```
+
+**Directly on a Linux host** (what this PoC was tested with):
+```bash
+sudo apt-get install -y xvfb x11vnc xdotool xclip xauth dbus-x11 xfwm4 xfce4-panel \
+     xfce4-terminal picom hsetroot thunar chromium novnc fonts-dejavu fonts-noto-core \
+     xdg-utils mousepad ristretto atril \
+     libreoffice-writer libreoffice-calc libreoffice-impress libreoffice-gtk3 libreoffice-l10n-ru \
+     nodejs npm python3 python3-pip python3-venv \
+     ffmpeg zip unzip p7zip-full xz-utils zstd
+sudo AGENTPC_ISOLATION=users ./scripts/start-local.sh   # token is generated into .token
+```
+
+## Try it
+```bash
+T=$(cat .token); A=http://127.0.0.1:8797; H=(-H "Authorization: Bearer $T" -H 'content-type: application/json')
+curl "${H[@]}" -XPOST $A/agents -d '{"id":"mira"}'                       # new desktop
+curl "${H[@]}" -XPOST $A/agents/mira/open -d '{"app":"browser","url":"https://ru.wikipedia.org"}'
+curl "${H[@]}" "$A/agents/mira/screenshot?max_width=1024" -o shot.png     # X-Screen-Size header = real size
+curl "${H[@]}" -XPOST $A/agents/mira/action -d '{"action":"click","x":550,"y":150}'
+curl "${H[@]}" -XPOST $A/agents/mira/action -d '{"action":"type","text":"Привет"}'
+curl "${H[@]}" -XPOST $A/agents/mira/action -d '{"action":"key","keys":"enter"}'
+curl "${H[@]}" -XPOST $A/agents/mira/exec -d '{"cmd":"uname -a","timeout_s":10}'
+curl "${H[@]}" -XPOST $A/agents/mira/control -d '{"holder":"user"}'      # agent paused (423)
+curl "${H[@]}" -XPOST $A/agents/mira/ticket                               # → viewer_url /view/mira?ticket=…
+curl "${H[@]}" $A/status                                                  # CPU/RAM/disk + desktops (PSS MB)
+curl "${H[@]}" -XDELETE "$A/agents/mira?purge=true"
+python3 demo/agent_loop.py              # scripted two-desktop demo → proof/run-*.png
+python3 demo/agent_loop.py --llm "…"    # real model loop when ANTHROPIC_API_KEY / OPENAI_API_KEY is set
+```
+
+## API
+
+| Method | Path | Body / query |
+|---|---|---|
+| GET | `/health` | no auth |
+| GET | `/status` | machine CPU/RAM/disk/load + desktops with PSS memory |
+| GET/POST | `/agents` | `{id, width?, height?}` — id `[a-z0-9-]{1,24}` |
+| GET/DELETE | `/agents/{id}` | `?purge=true` also deletes the user + home |
+| GET | `/agents/{id}/screenshot` | `scale`, `max_width`, `format=png\|jpeg`, `cursor=true` |
+| POST | `/agents/{id}/action` | `{action: mouse_move\|click\|double_click\|right_click\|drag\|scroll\|type\|key\|cursor_position\|wait, …}` |
+| POST | `/agents/{id}/input/{action}` | same, action in the path |
+| POST | `/agents/{id}/exec` | `{cmd, timeout_s?=30, background?}` — runs as the ghost's user |
+| POST | `/agents/{id}/open` | `{app: browser\|terminal\|files, url?}` |
+| POST | `/agents/{id}/control` | `{holder: user\|agent}` — while `user`, input/exec return **423** |
+| POST | `/agents/{id}/ticket` | 5-min ticket for the live view |
+| GET (ws) | `/agents/{id}/vnc` | `?ticket=…&mode=view\|control` (control only while the user holds it) |
+| GET | `/view/{id}` | noVNC viewer page (`?ticket=…&mode=…`, `postMessage` to switch mode) |
+
+Auth: `Authorization: Bearer $AGENTPC_TOKEN` everywhere except `/health`, static
+files and the viewer page; the websocket takes a ticket so the token never
+reaches a browser.
+
+
+## Distribution (WSL2 rootfs)
+
+The Windows client does **not** ship this image inside the installer. On first
+creation of an agent's computer it downloads the rootfs and imports it as a
+WSL2 distro (`Asyris-VM`). The artifact is a plain rootfs tar (not a Docker
+image tar) compressed with zstd, published with each GitHub release:
+
+- <https://github.com/creatored1/asyris-agent-computer/releases/latest/download/asyris-vm.tar.zst>
+- <https://github.com/creatored1/asyris-agent-computer/releases/latest/download/SHA256SUMS>
+- <https://github.com/creatored1/asyris-agent-computer/releases/latest/download/manifest.json>
+
+A local copy (not committed) is `release/asyris-vm.tar.zst`.
+
+Current build (2026-12-05): **737 MiB** compressed (`772,921,892` bytes), **2.23 GiB**
+uncompressed rootfs tar (`2,398,638,080` bytes). SHA-256 is in `release/SHA256SUMS`.
+
+```powershell
+# decompress, then import (WSL --import wants an uncompressed or gzip tar)
+zstd -d asyris-vm.tar.zst -o asyris-vm.tar
+wsl --import Asyris-VM "$env:LOCALAPPDATA\Asyris\vm" asyris-vm.tar --version 2
+Remove-Item asyris-vm.tar
+wsl -d Asyris-VM -u root -- /usr/local/bin/asyris-agentpc
+```
+
+Build the image and the rootfs on a Linux host:
+
+```bash
+sudo buildah build --format docker --layers --isolation chroot \
+  -t localhost/asyris/agent-computer:dev -f Dockerfile .
+cid=$(sudo buildah from localhost/asyris/agent-computer:dev)
+mnt=$(sudo buildah mount "$cid")
+sudo tar --numeric-owner -C "$mnt" -cf - . | zstd -T0 -10 -o release/asyris-vm.tar.zst
+sudo buildah umount "$cid" && sudo buildah rm "$cid"
+```
+
+## Files
+- `service/` — Rust control service (`api.rs` routes, `desktop.rs` lifecycle/exec/input, `screen.rs` native X screenshots, `vnc.rs` ws⇄VNC proxy with server-side VNC auth, `sys.rs` metrics)
+- `scripts/session.sh` — per-ghost desktop (xfwm4 + picom + panel, box-like appearance from `skel/`), `scripts/bin/agent-browser` — Chromium wrapper, `scripts/start-local.sh`
+- `web/viewer.html` — noVNC live view (view / control)
+- `demo/agentpc.py`, `demo/agent_loop.py`, `demo/tools.json` — client, agent loop, LLM tool schema
+- `Dockerfile`, `compose.yaml` — the image; `skel/` — desktop appearance, panel launchers, default apps
+- `release/asyris-vm.tar.zst` — WSL2-importable rootfs (built, not committed)
+- `INTEGRATION.md` — how this goes into Asyris
+- `proof/` — screenshots from the test run

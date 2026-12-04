@@ -1,0 +1,21 @@
+[mira] 00 open {"app": "browser", "url": "https://ru.wikipedia.org/"} -> {"background_pid": 575780, "exit_code": null, "log": "/home/agent-mira/.agentpc/exec-1796414411.log", "stderr": "", "stdout": "", "timed_out": false}
+[kai] 00 open {"app": "terminal"} -> {"background_pid": 575781, "exit_code": null, "log": "/home/agent-kai/.agentpc/exec-1796414411.log", "stderr": "", "stdout": "", "timed_out": false}
+[kai] 01 computer {"action": "wait", "ms": 2500} -> {"ok": true, "result": {}}
+[mira] 01 computer {"action": "wait", "ms": 6000} -> {"ok": true, "result": {}}
+[kai] 02 computer {"action": "type", "text": "echo \"Задача от Asyris: проверить машину ✓\" && free -m | head -2 && df -h ~ | tail -1"} -> {"ok": true, "result": {"typed_chars": 85}}
+[kai] 03 computer {"action": "key", "keys": "enter"} -> {"ok": true, "result": {"keys": ["Return"]}}
+[kai] 04 exec {"cmd": "whoami; echo DISPLAY=$DISPLAY; uname -sr; nproc; ls ~/Desktop"} -> {"exit_code": 0, "stderr": "", "stdout": "agent-kai\nDISPLAY=:21\nLinux 6.12.113+\n8\nchromium.desktop\nxfce4-terminal.desktop\n", "timed_out": false}
+[kai] 05 exec {"cmd": "mkdir -p ~/work && echo 'привет из exec' > ~/work/note.txt && cat ~/work/note.txt"} -> {"exit_code": 0, "stderr": "", "stdout": "привет из exec\n", "timed_out": false}
+[kai] 06 computer {"action": "type", "text": "cat ~/work/note.txt"} -> {"ok": true, "result": {"typed_chars": 19}}
+[kai] 07 computer {"action": "key", "keys": "enter"} -> {"ok": true, "result": {"keys": ["Return"]}}
+[kai] done: script finished
+[mira] 02 computer {"action": "key", "keys": "Escape"} -> {"ok": true, "result": {"keys": ["Escape"]}}
+[mira] 03 computer {"action": "click", "x": 550, "y": 150} -> {"ok": true, "result": {}}
+[mira] 04 computer {"action": "type", "text": "Призрак (фольклор)"} -> {"ok": true, "result": {"typed_chars": 18}}
+[mira] 05 computer {"action": "key", "keys": "enter"} -> {"ok": true, "result": {"keys": ["Return"]}}
+[mira] 06 computer {"action": "wait", "ms": 4000} -> {"ok": true, "result": {}}
+[mira] 07 computer {"action": "scroll", "x": 640, "y": 500, "direction": "down", "amount": 4} -> {"ok": true, "result": {}}
+[mira] done: script finished
+[kai] paused check OK: {"error":"agent is paused: the user has taken control"}
+[kai] back to agent: {'ok': True, 'result': {'x': 640, 'y': 400}}
+status: {"machine": {"cpu_percent": 0.9900987148284912, "cpus": 8, "disk_free_gb": 112.87340545654297, "disk_total_gb": 134.1453857421875, "load_avg": [0.6100000143051147, 1.0700000524520874, 0.7799999713897705], "mem_available_mb": 10272, "mem_total_mb": 16002}, "desktops": [{"id": "kai", "display": ":21", "user": "agent-kai", "pss_mb": 161, "processes": 25}, {"id": "mira", "display": ":20", "user": "agent-mira", "pss_mb": 753, "processes": 35}]}

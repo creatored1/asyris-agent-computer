@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Asyris · экран агента</title>
+<style>
+  html,body{margin:0;height:100%;background:#0d0e12;overflow:hidden;font:12px/1.4 system-ui,sans-serif;color:#9aa0b4}
+  #screen{position:absolute;inset:0}
+  #screen > div{background:transparent !important}
+  #msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;pointer-events:none;transition:opacity .2s}
+  #msg.hide{opacity:0}
+  body.control #screen{cursor:default}
+</style>
+</head>
+<body>
+<div id="screen"></div>
+<div id="msg">Подключение к экрану…</div>
+<script type="module">
+import RFB from '/novnc/core/rfb.js';
+// /view/<id>?ticket=…&mode=view|control
+const id = location.pathname.split('/').filter(Boolean).pop();
+const qs = new URLSearchParams(location.search);
+const ticket = qs.get('ticket');
+let mode = qs.get('mode') === 'control' ? 'control' : 'view';
+let rfb = null, retry = 0, wanted = true;
+const msg = document.getElementById('msg');
+const post = (o) => { try { parent.postMessage({ source: 'agentpc-viewer', id, ...o }, '*'); } catch {} };
+
+function connect() {
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  const url = `${proto}://${location.host}/agents/${encodeURIComponent(id)}/vnc?mode=${mode}&ticket=${encodeURIComponent(ticket)}`;
+  rfb = new RFB(document.getElementById('screen'), url, { wsProtocols: ['binary'] });
+  rfb.viewOnly = mode !== 'control';
+  rfb.scaleViewport = true;
+  rfb.resizeSession = false;
+  rfb.background = 'transparent';
+  rfb.focusOnClick = mode === 'control';
+  document.body.classList.toggle('control', mode === 'control');
+  rfb.addEventListener('connect', () => { retry = 0; msg.classList.add('hide'); post({ event: 'connected', mode }); });
+  rfb.addEventListener('disconnect', () => {
+    rfb = null;
+    post({ event: 'disconnected', mode });
+    if (!wanted) return;
+    msg.textContent = 'Нет связи с экраном, переподключаюсь…'; msg.classList.remove('hide');
+    // Control stream is closed by the server when control returns to the agent.
+    if (mode === 'control') mode = 'view';
+    setTimeout(connect, Math.min(4000, 400 * ++retry));
+  });
+}
+function setMode(m) {
+  m = m === 'control' ? 'control' : 'view';
+  if (m === mode && rfb) return;
+  mode = m;
+  if (rfb) { const old = rfb; rfb = null; wanted = false; old.disconnect(); wanted = true; }
+  connect();
+}
+addEventListener('message', (e) => {
+  const d = e.data || {};
+  if (d.target === 'agentpc-viewer' && d.cmd === 'mode') setMode(d.mode);
+});
+connect();
+</script>
+</body>
+</html>

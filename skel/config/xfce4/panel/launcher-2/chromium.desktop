@@ -1,0 +1,9 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Chromium
+Exec=agent-browser
+Icon=chromium
+StartupWMClass=Chromium
+Categories=Network;WebBrowser;
+Terminal=false

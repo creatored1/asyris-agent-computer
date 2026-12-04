@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Mousepad
+Name[ru]=Mousepad
+Exec=mousepad %F
+Icon=org.xfce.mousepad
+StartupNotify=true
+Terminal=false
+Categories=Utility;TextEditor;
+MimeType=text/plain;

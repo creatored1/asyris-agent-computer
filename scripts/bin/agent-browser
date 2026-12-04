@@ -1,0 +1,14 @@
+#!/bin/bash
+# Chromium for the agent: own profile per agent, no first-run noise.
+BIN=$(command -v chromium || command -v chromium-browser || command -v google-chrome)
+EXTRA=()
+PROFILE="$HOME/.agentpc/chromium"
+if [ ! -f "$PROFILE/Default/Preferences" ]; then
+  mkdir -p "$PROFILE/Default"
+  echo '{"translate":{"enabled":false},"browser":{"check_default_browser":false},"intl":{"accept_languages":"ru,en"}}' > "$PROFILE/Default/Preferences"
+fi
+[ "${AGENTPC_CHROME_NO_SANDBOX:-0}" = "1" ] && EXTRA+=(--no-sandbox --test-type)
+exec "$BIN" --user-data-dir="$PROFILE" --no-first-run --no-default-browser-check \
+  --password-store=basic --disable-dev-shm-usage --disable-features=Translate,TranslateUI,MediaRouter \
+  --disable-background-networking --hide-crash-restore-bubble --disable-session-crashed-bubble --lang=ru --window-size=1180,720 --window-position=40,30 \
+  "${EXTRA[@]}" "$@"

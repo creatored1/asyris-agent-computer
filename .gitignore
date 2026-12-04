@@ -1,0 +1,31 @@
+# Build artifacts
+service/target/
+*.deb
+
+# Secrets and local config
+.token
+.env
+*.pw
+*.pem
+id_rsa
+id_rsa.pub
+id_ed25519
+id_ed25519.pub
+
+# Runtime data, logs, generated rootfs
+var/
+release/
+*.log
+*.tar
+*.tar.zst
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Editor / OS
+.DS_Store
+*.swp
+*~

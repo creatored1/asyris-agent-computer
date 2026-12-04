@@ -1,0 +1,45 @@
+[
+  {
+    "name": "computer",
+    "description": "Control the ghost's own Linux desktop (XFCE, 1280x800). Coordinates are screen pixels of the latest screenshot (scaled screenshots must be mapped back). After every action a fresh screenshot is returned.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "action": {"type": "string", "enum": ["screenshot", "mouse_move", "click", "double_click", "right_click", "drag", "scroll", "type", "key", "cursor_position", "wait"]},
+        "x": {"type": "integer"}, "y": {"type": "integer"},
+        "button": {"type": "string", "enum": ["left", "middle", "right"]},
+        "from": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2},
+        "to": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2},
+        "direction": {"type": "string", "enum": ["up", "down", "left", "right"]},
+        "amount": {"type": "integer", "description": "scroll clicks, default 3"},
+        "text": {"type": "string", "description": "text to type; any Unicode incl. Cyrillic"},
+        "keys": {"description": "xdotool-style combo(s): 'ctrl+l', 'enter', ['ctrl+a','Delete']", "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
+        "ms": {"type": "integer"}
+      },
+      "required": ["action"]
+    }
+  },
+  {
+    "name": "exec",
+    "description": "Run a bash command as the ghost's Linux user on its machine (DISPLAY set to its desktop). Returns exit_code/stdout/stderr. Use background=true for GUI apps or long jobs.",
+    "input_schema": {
+      "type": "object",
+      "properties": {"cmd": {"type": "string"}, "timeout_s": {"type": "integer", "default": 30}, "background": {"type": "boolean"}},
+      "required": ["cmd"]
+    }
+  },
+  {
+    "name": "open",
+    "description": "Open an app on the ghost's desktop: browser (optionally with url), terminal, files.",
+    "input_schema": {
+      "type": "object",
+      "properties": {"app": {"type": "string", "enum": ["browser", "terminal", "files"]}, "url": {"type": "string"}},
+      "required": ["app"]
+    }
+  },
+  {
+    "name": "done",
+    "description": "Finish the task and report the result to the user.",
+    "input_schema": {"type": "object", "properties": {"summary": {"type": "string"}}, "required": ["summary"]}
+  }
+]

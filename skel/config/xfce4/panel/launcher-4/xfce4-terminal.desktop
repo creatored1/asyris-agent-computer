@@ -1,0 +1,8 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Xfce Terminal
+Exec=xfce4-terminal
+Icon=org.xfce.terminal
+Terminal=false
+Categories=System;TerminalEmulator;

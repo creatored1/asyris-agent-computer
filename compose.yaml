@@ -1,0 +1,29 @@
+# docker compose up -d   — needs AGENTPC_TOKEN in .env (min 16 chars)
+services:
+  agent-computer:
+    build: .
+    image: asyris/agent-computer:dev
+    container_name: asyris-agent-computer
+    restart: unless-stopped
+    environment:
+      AGENTPC_TOKEN: ${AGENTPC_TOKEN:?set AGENTPC_TOKEN in .env}
+      AGENTPC_MAX_DESKTOPS: ${AGENTPC_MAX_DESKTOPS:-6}
+      AGENTPC_WIDTH: "1920"
+      AGENTPC_HEIGHT: "1200"
+      TZ: ${TZ:-Asia/Krasnoyarsk}
+    ports:
+      - "127.0.0.1:8797:8797"   # loopback only; reach it from elsewhere via WSL/SSH tunnel or a TLS proxy
+    volumes:
+      - agent-homes:/home
+      - agentpc-data:/var/lib/agentpc
+    shm_size: "1gb"              # Chromium
+    # Whole-machine limits (all ghosts together). Per-ghost limits: see INTEGRATION.md.
+    mem_limit: 6g
+    cpus: 4
+    pids_limit: 4096
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID, KILL]   # useradd/chown/drop to agent uid
+    security_opt: ["no-new-privileges:true"]
+volumes:
+  agent-homes:
+  agentpc-data:
