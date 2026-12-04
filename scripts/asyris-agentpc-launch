@@ -1,0 +1,29 @@
+#!/bin/sh
+# Starts the agent-computer service with the defaults it needs inside the WSL2
+# distro (a rootfs export carries no Docker ENV). Installed as
+# /usr/local/bin/asyris-agentpc-launch.
+#
+# Token: $AGENTPC_TOKEN, otherwise the first line of stdin (the Asyris client
+# pipes it, so it never appears on a command line or in a process list).
+# Every default below can be overridden from the environment.
+set -eu
+if [ -z "${AGENTPC_TOKEN:-}" ]; then
+  read -r AGENTPC_TOKEN || { echo "asyris-agentpc-launch: no token on stdin" >&2; exit 1; }
+fi
+export AGENTPC_TOKEN
+export AGENTPC_BIND="${AGENTPC_BIND:-127.0.0.1:8797}"
+export AGENTPC_ISOLATION="${AGENTPC_ISOLATION:-users}"
+export AGENTPC_SCRIPTS="${AGENTPC_SCRIPTS:-/opt/agentpc/scripts}"
+export AGENTPC_SKEL="${AGENTPC_SKEL:-/opt/agentpc/skel}"
+export AGENTPC_WEB="${AGENTPC_WEB:-/opt/agentpc/web}"
+export AGENTPC_NOVNC="${AGENTPC_NOVNC:-/usr/share/novnc}"
+export AGENTPC_DATA="${AGENTPC_DATA:-/var/lib/agentpc}"
+export AGENTPC_WIDTH="${AGENTPC_WIDTH:-1920}"
+export AGENTPC_HEIGHT="${AGENTPC_HEIGHT:-1200}"
+# The WSL distro / container is the sandbox; Chromium's own sandbox needs privileges we do not grant.
+export AGENTPC_CHROME_NO_SANDBOX="${AGENTPC_CHROME_NO_SANDBOX:-1}"
+export LANG="${LANG:-C.UTF-8}" LC_ALL="${LC_ALL:-C.UTF-8}"
+mkdir -p "$AGENTPC_DATA"
+BIN="${AGENTPC_BIN:-/usr/local/bin/asyris-agentpc}"
+if [ -x /usr/bin/tini ]; then exec /usr/bin/tini -- "$BIN" "$@"; fi
+exec "$BIN" "$@"

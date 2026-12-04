@@ -28,8 +28,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=builder /src/target/release/asyris-agentpc /usr/local/bin/asyris-agentpc
 COPY scripts /opt/agentpc/scripts
 COPY web /opt/agentpc/web
+COPY etc/wsl.conf /etc/wsl.conf
 COPY skel /opt/agentpc/skel
-RUN chmod +x /opt/agentpc/scripts/*.sh /opt/agentpc/scripts/bin/* && mkdir -p /var/lib/agentpc
+RUN chmod +x /opt/agentpc/scripts/*.sh /opt/agentpc/scripts/bin/* /opt/agentpc/scripts/asyris-agentpc-launch \
+ && install -m 0755 /opt/agentpc/scripts/asyris-agentpc-launch /usr/local/bin/asyris-agentpc-launch \
+ && mkdir -p /var/lib/agentpc
 
 # The container itself is the sandbox; Chromium's own namespace sandbox needs
 # extra seccomp/userns privileges that we don't want to grant.

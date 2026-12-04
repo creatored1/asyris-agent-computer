@@ -5,7 +5,7 @@
 use crate::{desktop::{self, CreateOpts, Desktop, Holder}, screen, sys, vnc, Shared, Ticket};
 use axum::{
     body::Body,
-    extract::{ws::WebSocketUpgrade, Path, Query, Request, State},
+    extract::{ws::WebSocketUpgrade, DefaultBodyLimit, Path, Query, Request, State},
     http::{header, HeaderMap, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -38,6 +38,10 @@ pub fn router(st: Shared) -> Router {
         .route("/agents/{id}/action", post(action))
         .route("/agents/{id}/input/{kind}", post(action_alias))
         .route("/agents/{id}/exec", post(exec))
+        .route(
+            "/agents/{id}/files",
+            get(file_get).put(file_put).delete(file_delete).layer(DefaultBodyLimit::max(FILE_MAX as usize)),
+        )
         .route("/agents/{id}/open", post(open))
         .route("/agents/{id}/control", post(control))
         .route("/agents/{id}/ticket", post(ticket))
@@ -410,4 +414,131 @@ async fn vnc_ws(State(st): State<Shared>, Path(id): Path<String>, Query(q): Quer
 async fn viewer_page(State(st): State<Shared>) -> R<Response> {
     let html = tokio::fs::read_to_string(st.cfg.web_dir.join("viewer.html")).await.map_err(|e| anyhow::anyhow!("viewer.html: {e}"))?;
     Ok(([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], html).into_response())
+}
+
+
+// ---------------------------------------------------------------- files ---
+//
+// File access for the ghost's own computer. Every operation runs as the ghost's
+// Linux user (a `bash` child with its uid), so the OS permissions are the sandbox:
+// no path check done by the root service can be raced through a symlink.
+
+/// Largest file read or written through the API.
+const FILE_MAX: u64 = 64 * 1024 * 1024;
+
+#[derive(Deserialize)]
+struct FileQ { path: String, append: Option<bool>, recursive: Option<bool> }
+
+/// `~` and relative paths mean the ghost's home (the child's cwd); NUL and absurd lengths are refused.
+fn file_path(d: &Desktop, raw: &str) -> R<String> {
+    let p = raw.trim();
+    if p.is_empty() || p.len() > 4096 || p.contains('\0') {
+        return Err(bad("bad path"));
+    }
+    Ok(match p.strip_prefix("~/") {
+        Some(rest) => format!("{}/{rest}", d.home.display()),
+        None if p == "~" => d.home.display().to_string(),
+        None => p.to_string(),
+    })
+}
+
+/// Runs `script` (with the path as `$1`) as the ghost, feeding `input` to stdin.
+async fn file_script(d: &Desktop, script: &str, path: &str, input: Option<axum::body::Bytes>, timeout: Duration) -> R<std::process::Output> {
+    use tokio::io::AsyncWriteExt;
+    let mut cmd = d.command("bash", &["-c", script, "_", path]);
+    cmd.stdin(if input.is_some() { std::process::Stdio::piped() } else { std::process::Stdio::null() })
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    let mut child = cmd.spawn().map_err(|e| anyhow::anyhow!("spawn bash: {e}"))?;
+    if let (Some(data), Some(mut stdin)) = (input, child.stdin.take()) {
+        tokio::spawn(async move { let _ = stdin.write_all(&data).await; });
+    }
+    let pgid = child.id().unwrap_or(0) as i32;
+    match tokio::time::timeout(timeout, child.wait_with_output()).await {
+        Ok(out) => Ok(out.map_err(|e| anyhow::anyhow!(e))?),
+        Err(_) => {
+            if pgid > 0 { unsafe { libc::kill(-pgid, libc::SIGKILL) }; }
+            Err(ApiError(StatusCode::GATEWAY_TIMEOUT, "file operation timed out".into()))
+        }
+    }
+}
+
+fn fail(out: &std::process::Output) -> ApiError {
+    let msg = String::from_utf8_lossy(&out.stderr).trim().chars().take(300).collect::<String>();
+    let code = if msg.contains("No such file") { StatusCode::NOT_FOUND } else if msg.contains("ermission denied") { StatusCode::FORBIDDEN } else { StatusCode::BAD_REQUEST };
+    ApiError(code, msg)
+}
+
+/// A directory → `{path, entries:[{name,type,size,mtime}]}`; a file → its raw bytes.
+async fn file_get(State(st): State<Shared>, Path(id): Path<String>, Query(q): Query<FileQ>) -> R<Response> {
+    let d = get_desktop(&st, &id).await?;
+    ensure_agent_holds(&d)?;
+    let path = file_path(&d, &q.path)?;
+    let t = Duration::from_secs(60);
+    if file_script(&d, "test -d \"$1\"", &path, None, t).await?.status.success() {
+        let out = file_script(&d, "find \"$1\" -mindepth 1 -maxdepth 1 -printf '%y\\t%s\\t%T@\\t%f\\n'", &path, None, t).await?;
+        if !out.status.success() { return Err(fail(&out)); }
+        let mut entries: Vec<Value> = String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| {
+            let mut it = l.splitn(4, '\t');
+            let (ty, size, mtime, name) = (it.next()?, it.next()?, it.next()?, it.next()?);
+            Some(json!({
+                "name": name,
+                "type": match ty { "d" => "dir", "f" => "file", "l" => "link", _ => "other" },
+                "size": size.parse::<u64>().unwrap_or(0),
+                "mtime": mtime.split('.').next().and_then(|m| m.parse::<u64>().ok()).unwrap_or(0),
+            }))
+        }).collect();
+        entries.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+        d.touch(format!("ls {}", q.path.chars().take(80).collect::<String>()));
+        return Ok(Json(json!({ "path": q.path, "entries": entries })).into_response());
+    }
+    let size = file_script(&d, "stat -c %s -- \"$1\"", &path, None, t).await?;
+    if !size.status.success() { return Err(fail(&size)); }
+    let len: u64 = String::from_utf8_lossy(&size.stdout).trim().parse().unwrap_or(0);
+    if len > FILE_MAX {
+        return Err(ApiError(StatusCode::PAYLOAD_TOO_LARGE, format!("file is {len} bytes, the limit is {FILE_MAX}")));
+    }
+    let out = file_script(&d, "cat -- \"$1\"", &path, None, t).await?;
+    if !out.status.success() { return Err(fail(&out)); }
+    d.touch(format!("read {}", q.path.chars().take(80).collect::<String>()));
+    Ok(Response::builder()
+        .header(header::CONTENT_TYPE, "application/octet-stream")
+        .header("X-File-Size", out.stdout.len().to_string())
+        .body(Body::from(out.stdout))
+        .unwrap())
+}
+
+/// Writes (or with `append=true` appends) the request body, creating parent folders.
+async fn file_put(State(st): State<Shared>, Path(id): Path<String>, Query(q): Query<FileQ>, body: axum::body::Bytes) -> R<Json<Value>> {
+    let d = get_desktop(&st, &id).await?;
+    ensure_agent_holds(&d)?;
+    let path = file_path(&d, &q.path)?;
+    let n = body.len();
+    let script = if q.append.unwrap_or(false) {
+        "mkdir -p -- \"$(dirname -- \"$1\")\" && cat >> \"$1\""
+    } else {
+        "mkdir -p -- \"$(dirname -- \"$1\")\" && cat > \"$1\""
+    };
+    let out = file_script(&d, script, &path, Some(body), Duration::from_secs(120)).await?;
+    if !out.status.success() { return Err(fail(&out)); }
+    d.touch(format!("write {}", q.path.chars().take(80).collect::<String>()));
+    Ok(Json(json!({ "path": q.path, "bytes": n, "appended": q.append.unwrap_or(false) })))
+}
+
+/// Deletes a file or (with `recursive=true`) a folder. Never the home folder or `/`.
+async fn file_delete(State(st): State<Shared>, Path(id): Path<String>, Query(q): Query<FileQ>) -> R<Json<Value>> {
+    let d = get_desktop(&st, &id).await?;
+    ensure_agent_holds(&d)?;
+    let path = file_path(&d, &q.path)?;
+    let trimmed = path.trim_end_matches('/');
+    let home = d.home.display().to_string();
+    if trimmed.is_empty() || trimmed == "." || trimmed == ".." || trimmed == home || trimmed.ends_with("/.") || trimmed.ends_with("/..") {
+        return Err(bad("refusing to delete the home folder or a root path"));
+    }
+    let script = if q.recursive.unwrap_or(false) { "rm -rf -- \"$1\"" } else { "rm -f -- \"$1\"" };
+    let out = file_script(&d, script, &path, None, Duration::from_secs(120)).await?;
+    if !out.status.success() { return Err(fail(&out)); }
+    d.touch(format!("delete {}", q.path.chars().take(80).collect::<String>()));
+    Ok(Json(json!({ "deleted": q.path })))
 }
